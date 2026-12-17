@@ -45,6 +45,7 @@ class JobResponse(BaseModel):
     error_message: str | None = None
     file_key: str | None = None
     file_size: int | None = None
+    download_url: str | None = None
     created_at: datetime
     updated_at: datetime
     expires_at: datetime | None = None

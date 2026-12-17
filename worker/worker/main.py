@@ -10,6 +10,7 @@ from worker.config import settings
 from worker.db import Base, SessionLocal, engine
 from worker.downloader import DownloadError, download_video
 from worker.models import Job, utcnow
+from worker.storage import build_object_key, upload_file
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("worker")
@@ -39,10 +40,12 @@ def process_job(job_id: str) -> None:
         db.commit()
 
         file_path, size = download_video(job_id=job.id, url=job.url, format_id=job.requested_format)
+        object_key = build_object_key(job.id, Path(file_path).name)
+        upload_file(file_path, object_key)
 
         job.status = "completed"
         job.progress = 100
-        job.file_key = file_path  # Stage 5: upload to object storage and store object key
+        job.file_key = object_key
         job.file_size = size
         job.updated_at = utcnow()
         db.commit()
@@ -69,17 +72,8 @@ def process_job(job_id: str) -> None:
         logger.exception("unexpected error processing job: %s", job_id)
     finally:
         db.close()
-        # Keep completed files for now (API serves local path in Stage 5 object-storage pass).
-        # Failed job temp dirs are cleaned up.
-        job = None
-        try:
-            db2 = SessionLocal()
-            job = db2.get(Job, job_id)
-            db2.close()
-        except Exception:
-            pass
-        if job is None or job.status != "completed":
-            shutil.rmtree(job_dir, ignore_errors=True)
+        # Clean up local temp files after upload (or on failure).
+        shutil.rmtree(job_dir, ignore_errors=True)
 
 
 def main() -> None:

@@ -5,9 +5,21 @@ from app.db.session import get_db
 from app.schemas.jobs import DownloadRequest, InfoRequest, JobResponse, VideoInfoResponse
 from app.services.jobs import create_job, get_job, get_recent_job_for_url
 from app.services.queue import enqueue_download
+from app.services.storage import create_download_url
 from app.services.ytdlp import extract_video_info
 
 router = APIRouter(prefix="/api")
+
+
+def to_job_response(job) -> JobResponse:
+    data = JobResponse.model_validate(job)
+    if job.status == "completed" and job.file_key:
+        try:
+            data.download_url = create_download_url(job.file_key)
+        except Exception:
+            # The job is still completed; the client can retry status fetch.
+            data.download_url = None
+    return data
 
 
 @router.get("/health")
@@ -27,7 +39,7 @@ def get_info(payload: InfoRequest) -> VideoInfoResponse:
 def create_download(payload: DownloadRequest, db: Session = Depends(get_db)) -> JobResponse:
     existing = get_recent_job_for_url(db, url=str(payload.url), format_id=payload.format_id)
     if existing and existing.status in {"queued", "running"}:
-        return existing
+        return to_job_response(existing)
 
     job = create_job(db, url=str(payload.url), format_id=payload.format_id, title=payload.title)
     try:
@@ -40,7 +52,7 @@ def create_download(payload: DownloadRequest, db: Session = Depends(get_db)) -> 
         db.commit()
         db.refresh(job)
         raise HTTPException(status_code=503, detail="Could not queue download job.") from exc
-    return job
+    return to_job_response(job)
 
 
 @router.get("/downloads/{job_id}", response_model=JobResponse)
@@ -48,4 +60,4 @@ def get_download(job_id: str, db: Session = Depends(get_db)) -> JobResponse:
     job = get_job(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return job
+    return to_job_response(job)
