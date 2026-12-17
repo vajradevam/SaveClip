@@ -1,0 +1,42 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.schemas.jobs import DownloadRequest, InfoRequest, JobResponse, VideoInfoResponse
+from app.services.jobs import create_job, get_job, get_recent_job_for_url
+from app.services.ytdlp import extract_video_info
+
+router = APIRouter(prefix="/api")
+
+
+@router.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@router.post("/info", response_model=VideoInfoResponse)
+def get_info(payload: InfoRequest) -> VideoInfoResponse:
+    try:
+        return extract_video_info(str(payload.url))
+    except Exception as exc:  # yt-dlp raises varied exceptions
+        raise HTTPException(status_code=400, detail="Could not fetch video info for that URL.") from exc
+
+
+@router.post("/downloads", response_model=JobResponse, status_code=201)
+def create_download(payload: DownloadRequest, db: Session = Depends(get_db)) -> JobResponse:
+    existing = get_recent_job_for_url(db, url=str(payload.url), format_id=payload.format_id)
+    if existing and existing.status in {"queued", "running"}:
+        return existing
+
+    job = create_job(db, url=str(payload.url), format_id=payload.format_id, title=payload.title)
+    # Stage 4 will enqueue the job here (Redis/Arq/RQ). For now we persist it so the
+    # API contract and UI flow are in place.
+    return job
+
+
+@router.get("/downloads/{job_id}", response_model=JobResponse)
+def get_download(job_id: str, db: Session = Depends(get_db)) -> JobResponse:
+    job = get_job(db, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return job
