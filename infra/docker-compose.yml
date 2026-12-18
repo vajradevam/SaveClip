@@ -28,31 +28,32 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+    image: localstack/localstack:3.8
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+      SERVICES: s3
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "9000:4566"
     volumes:
-      - minio_data:/data
+      - minio_data:/var/lib/localstack
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
       interval: 10s
       timeout: 5s
       retries: 10
 
   minio-init:
-    image: minio/mc:latest
+    image: amazon/aws-cli:2.17.56
     depends_on:
       minio:
         condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-minioadmin}
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 ${S3_ACCESS_KEY:-minioadmin} ${S3_SECRET_KEY:-minioadmin} &&
-      mc mb -p local/${S3_BUCKET:-downloads} || true
+      aws --endpoint-url=http://minio:4566 s3 mb s3://${S3_BUCKET:-downloads} || true
       "
     restart: "no"
 
@@ -64,7 +65,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://videodownloader:change-me@postgres:5432/videodownloader}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
-      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:4566}
+      S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000}
     ports:
       - "8000:8000"
     depends_on:
@@ -86,7 +88,7 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://videodownloader:change-me@postgres:5432/videodownloader}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
-      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:4566}
     depends_on:
       postgres:
         condition: service_healthy
@@ -96,7 +98,7 @@ services:
         condition: service_completed_successfully
     command: python -m worker.main
     volumes:
-      - ../worker:/app/worker
+      - ../worker/worker:/app/worker
       - worker_tmp:/tmp/downloads
 
   web:
