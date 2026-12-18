@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     job_ttl_hours: int = 24
     signed_url_ttl_seconds: int = 3600
 
+    rate_limit_window_seconds: int = 60
+    rate_limit_info_requests: int = 30
+    rate_limit_download_requests: int = 10
+    max_active_jobs_per_ip: int = 3
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

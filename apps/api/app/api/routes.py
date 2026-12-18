@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.db.session import get_db
 from app.schemas.jobs import DownloadRequest, InfoRequest, JobResponse, VideoInfoResponse
-from app.services.jobs import create_job, get_job, get_recent_job_for_url
+from app.services.jobs import count_active_jobs_for_client, create_job, get_job, get_recent_job_for_url
 from app.services.queue import enqueue_download
+from app.services.rate_limit import RateLimitRule, enforce_active_job_limit, enforce_rate_limit, get_client_ip
 from app.services.storage import create_download_url
 from app.services.ytdlp import extract_video_info
 
@@ -28,7 +30,11 @@ def health() -> dict[str, str]:
 
 
 @router.post("/info", response_model=VideoInfoResponse)
-def get_info(payload: InfoRequest) -> VideoInfoResponse:
+def get_info(payload: InfoRequest, request: Request) -> VideoInfoResponse:
+    enforce_rate_limit(
+        request,
+        RateLimitRule("info", settings.rate_limit_info_requests, settings.rate_limit_window_seconds),
+    )
     try:
         return extract_video_info(str(payload.url))
     except Exception as exc:  # yt-dlp raises varied exceptions
@@ -36,12 +42,25 @@ def get_info(payload: InfoRequest) -> VideoInfoResponse:
 
 
 @router.post("/downloads", response_model=JobResponse, status_code=201)
-def create_download(payload: DownloadRequest, db: Session = Depends(get_db)) -> JobResponse:
+def create_download(payload: DownloadRequest, request: Request, db: Session = Depends(get_db)) -> JobResponse:
+    enforce_rate_limit(
+        request,
+        RateLimitRule("downloads", settings.rate_limit_download_requests, settings.rate_limit_window_seconds),
+    )
+    client_key = get_client_ip(request)
+    enforce_active_job_limit(request, count_active_jobs_for_client(db, client_key))
+
     existing = get_recent_job_for_url(db, url=str(payload.url), format_id=payload.format_id)
     if existing and existing.status in {"queued", "running"}:
         return to_job_response(existing)
 
-    job = create_job(db, url=str(payload.url), format_id=payload.format_id, title=payload.title)
+    job = create_job(
+        db,
+        url=str(payload.url),
+        format_id=payload.format_id,
+        title=payload.title,
+        client_key=client_key,
+    )
     try:
         enqueue_download(job.id)
     except Exception as exc:
