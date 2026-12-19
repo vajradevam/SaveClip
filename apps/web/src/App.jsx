@@ -38,6 +38,14 @@ function formatBytes(bytes) {
   return `${value.toFixed(value >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+const STATUS_LABELS = {
+  queued: "Queued",
+  running: "Downloading",
+  completed: "Ready",
+  failed: "Failed",
+  expired: "Expired",
+};
+
 export default function App() {
   const [url, setUrl] = useState("");
   const [info, setInfo] = useState(null);
@@ -108,110 +116,112 @@ export default function App() {
     }
   }
 
-  const statusLabel = {
-    queued: "Queued",
-    running: "Downloading",
-    completed: "Ready",
-    failed: "Failed",
-    expired: "Expired",
-  }[job?.status];
-
   return (
     <main className="page">
-      <div className="card">
-        <p className="eyebrow">Simple video downloads</p>
-        <h1>Video Downloader</h1>
-        <p className="lede">
-          Paste a video link, choose a format, and get a temporary download link when it&apos;s ready.
-        </p>
+      <div className="container">
+        <header className="header">
+          <h1>Video downloader</h1>
+          <p className="subtitle">Paste a video link, pick a format, and download the file when it is ready.</p>
+        </header>
 
-        <form className="panel" onSubmit={onFetchInfo}>
-          <label htmlFor="url">Video URL</label>
-          <div className="row">
-            <input
-              id="url"
-              type="url"
-              placeholder="https://www.youtube.com/watch?v=..."
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              required
-            />
-            <button type="submit" disabled={!canFetch}>
-              {loadingInfo ? "Fetching..." : "Fetch video"}
-            </button>
-          </div>
-          <p className="meta">API: {API_BASE}</p>
-        </form>
+        <section className="panel">
+          <form onSubmit={onFetchInfo}>
+            <label className="field-label" htmlFor="url">Video URL</label>
+            <div className="url-row">
+              <input
+                id="url"
+                className="input"
+                type="url"
+                placeholder="https://www.youtube.com/watch?v=..."
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                required
+              />
+              <button className="button" type="submit" disabled={!canFetch}>
+                {loadingInfo ? "Fetching..." : "Fetch info"}
+              </button>
+            </div>
+          </form>
+        </section>
 
-        {error ? <p className="alert error">{error}</p> : null}
+        {error ? <p className="message message-error" role="alert">{error}</p> : null}
 
         {info ? (
-          <section className="result">
-            <div className="video-head">
-              {info.thumbnail ? <img className="thumb" src={info.thumbnail} alt="" /> : <div className="thumb placeholder" />}
-              <div>
-                <p className="label">Video</p>
-                <h2>{info.title}</h2>
-                <p className="meta">{formatDuration(info.duration)}</p>
+          <section className="panel">
+            <div className="video-summary">
+              {info.thumbnail ? (
+                <img className="thumbnail" src={info.thumbnail} alt="" />
+              ) : (
+                <div className="thumbnail thumbnail-empty" aria-hidden="true" />
+              )}
+              <div className="video-meta">
+                <p className="section-label">Video</p>
+                <h2 className="video-title">{info.title}</h2>
+                <p className="muted">{formatDuration(info.duration)}</p>
               </div>
             </div>
 
-            <div className="panel">
-              <label htmlFor="format">Format</label>
-              <select id="format" value={selectedFormat} onChange={(e) => setSelectedFormat(e.target.value)}>
+            <div className="format-block">
+              <label className="field-label" htmlFor="format">Format</label>
+              <select
+                id="format"
+                className="input"
+                value={selectedFormat}
+                onChange={(e) => setSelectedFormat(e.target.value)}
+              >
                 {info.formats.map((f) => (
                   <option key={f.format_id} value={f.format_id}>
-                    {f.label}
-                    {f.filesize ? ` (${formatBytes(f.filesize)})` : ""}
+                    {f.label}{f.filesize ? ` (${formatBytes(f.filesize)})` : ""}
                   </option>
                 ))}
               </select>
               <div className="actions">
-                <button type="button" onClick={onStartDownload} disabled={!canDownload}>
-                  {startingDownload ? "Starting..." : "Prepare download"}
+                <button className="button" type="button" onClick={onStartDownload} disabled={!canDownload}>
+                  {startingDownload ? "Starting..." : "Start download"}
                 </button>
-                <span className="meta subtle">Files are processed in the background.</span>
+                <span className="muted small">The file is prepared in the background.</span>
               </div>
             </div>
           </section>
         ) : null}
 
         {job ? (
-          <section className="status">
-            <div className="status-head">
+          <section className="panel">
+            <div className="status-row">
               <div>
-                <p className="label">Job status</p>
-                <p className="status-name">{statusLabel || job.status}</p>
+                <p className="section-label">Status</p>
+                <p className="status-value">{STATUS_LABELS[job.status] || job.status}</p>
               </div>
-              <p className="meta">ID: {job.id.slice(0, 8)}</p>
+              <p className="muted small mono">Job {job.id.slice(0, 8)}</p>
             </div>
 
-            <div className="progress" aria-label="Download progress">
-              <div className="progress-bar" style={{ width: `${Math.max(4, job.progress || 0)}%` }} />
+            <div className="progress-track" aria-label="Download progress">
+              <div className="progress-fill" style={{ width: `${Math.max(job.progress || 0, job.status === "queued" ? 2 : 0)}%` }} />
             </div>
-            <p className="meta">{job.progress || 0}%</p>
+            <p className="muted small">{job.progress || 0}%</p>
 
             {job.status === "completed" && job.download_url ? (
-              <a className="download-link" href={job.download_url} target="_blank" rel="noreferrer">
+              <a className="button download-button" href={job.download_url} target="_blank" rel="noreferrer">
                 Download file
               </a>
             ) : null}
 
             {job.status === "completed" && !job.download_url ? (
-              <p className="alert">Download is ready, but the link could not be generated. Refresh status in a moment.</p>
+              <p className="message">The file is ready, but the download link could not be created. Check status again.</p>
             ) : null}
 
             {job.status === "failed" ? (
-              <p className="alert error">
+              <p className="message message-error" role="alert">
                 {job.error_message || "The download failed."}
-                {job.error_code ? <span className="meta"> ({job.error_code})</span> : null}
+                {job.error_code ? <span className="muted"> ({job.error_code})</span> : null}
               </p>
             ) : null}
           </section>
         ) : null}
 
         <footer className="footer">
-          <p className="meta">Only download content you have the rights to use.</p>
+          <p className="muted small">Only download content you have the rights to use.</p>
+          <p className="muted small mono">API: {API_BASE}</p>
         </footer>
       </div>
     </main>
