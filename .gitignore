@@ -22,3 +22,4 @@ infra/data/
 
 # Markdown docs
 *.md
+!README.md
